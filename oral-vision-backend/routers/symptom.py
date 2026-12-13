@@ -2,8 +2,11 @@ import os
 import joblib
 import numpy as np
 from fastapi import APIRouter
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from typing import Optional
+
+from services.gemini_services import generate_symptom_report
+from services.pdf_services import create_pdf
 
 router = APIRouter()
 
@@ -180,13 +183,25 @@ class SymptomInput(BaseModel):
     weight_loss: int = Field(0, ge=0, le=1)
     persistent_sore_throat: int = Field(0, ge=0, le=1)
 
+def _build_symptom_response(payload: dict, result: dict) -> dict:
+    disease = result["predicted_disease"]
+    confidence = result["confidence"]
+    risk = result["risk_level"]
+    ai_report = generate_symptom_report(payload, disease, confidence, risk)
+    return {
+        **result,
+        "ai_report": ai_report,
+        "gemini_report": ai_report,
+    }
+
+
 @router.post("/")
 async def check_symptom(data: SymptomInput):
     payload = data.model_dump()
     symptom_count = sum(payload.values())
 
     if not _load_models():
-        return _rule_based(payload)
+        return _build_symptom_response(payload, _rule_based(payload))
 
     try:
         features = np.array([[payload[s] for s in SYMPTOMS]])
@@ -196,7 +211,7 @@ async def check_symptom(data: SymptomInput):
         confidence = float(proba.max())
         disease = label_encoder.inverse_transform(prediction)[0]
         risk = _risk_level(confidence, symptom_count, disease)
-        return {
+        result = {
             "predicted_disease": disease,
             "confidence": round(confidence, 4),
             "risk_level": risk,
@@ -204,5 +219,53 @@ async def check_symptom(data: SymptomInput):
             "symptoms_reported": symptom_count,
             "source": "ml",
         }
+        return _build_symptom_response(payload, result)
     except Exception:
-        return _rule_based(payload)
+        return _build_symptom_response(payload, _rule_based(payload))
+
+
+@router.post("/pdf")
+async def download_symptom_pdf(data: SymptomInput):
+    """Generate a downloadable PDF for the symptom assessment (uses same logic as POST /)."""
+    payload = data.model_dump()
+    symptom_count = sum(payload.values())
+
+    if not _load_models():
+        result = _rule_based(payload)
+    else:
+        try:
+            features = np.array([[payload[s] for s in SYMPTOMS]])
+            features_scaled = scaler.transform(features)
+            prediction = symptom_model.predict(features_scaled)
+            proba = symptom_model.predict_proba(features_scaled)
+            confidence = float(proba.max())
+            disease = label_encoder.inverse_transform(prediction)[0]
+            risk = _risk_level(confidence, symptom_count, disease)
+            result = {
+                "predicted_disease": disease,
+                "confidence": round(confidence, 4),
+                "risk_level": risk,
+                "recommendation": RECOMMENDATIONS.get(disease, "Please consult a certified dentist."),
+                "symptoms_reported": symptom_count,
+                "source": "ml",
+            }
+        except Exception:
+            result = _rule_based(payload)
+
+    ai_report = generate_symptom_report(
+        payload,
+        result["predicted_disease"],
+        result["confidence"],
+        result["risk_level"],
+    )
+    pdf_path = create_pdf(
+        result["predicted_disease"],
+        result["confidence"],
+        result["risk_level"],
+        ai_report,
+    )
+    return FileResponse(
+        pdf_path,
+        media_type="application/pdf",
+        filename="OralVision_Symptom_Report.pdf",
+    )

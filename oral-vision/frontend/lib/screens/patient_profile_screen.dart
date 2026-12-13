@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../utils/colors.dart';
-import '../utils/health_utils.dart';
 import '../utils/navigation_utils.dart';
 import '../widgets/app_card.dart';
 
@@ -235,6 +234,67 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                     ),
                     const SizedBox(height: 20),
 
+                    // ── Quick Consultation Booking ──
+                    Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: [BoxShadow(color: Colors.grey.withOpacity(0.08), blurRadius: 10)],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: AppColors.patient.withOpacity(0.12),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(Icons.calendar_month, color: AppColors.patient, size: 18),
+                              ),
+                              const SizedBox(width: 10),
+                              const Text('Book Consultation',
+                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textDark)),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed: () => Navigator.pushNamed(context, '/book-appointment', arguments: {'type': 'in_person'}),
+                                  icon: const Icon(Icons.local_hospital, size: 16, color: Colors.white),
+                                  label: const Text('In-Person', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.patient,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    padding: const EdgeInsets.symmetric(vertical: 12),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed: () => Navigator.pushNamed(context, '/book-appointment', arguments: {'type': 'video'}),
+                                  icon: const Icon(Icons.video_call, size: 16, color: Colors.white),
+                                  label: const Text('Video Call', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0EA5E9),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    padding: const EdgeInsets.symmetric(vertical: 12),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
                     // ── Edit profile card ──
                     Container(
                       padding: const EdgeInsets.all(20),
@@ -307,6 +367,16 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                     const SizedBox(height: 16),
 
                     // ── Quick links ──
+                    AppCard(
+                        onTap: () => Navigator.pushNamed(context, '/feedback'),
+                        child: const Row(children: [
+                          Icon(Icons.rate_review_outlined, color: AppColors.patient),
+                          SizedBox(width: 12),
+                          Text('Submit App Feedback', style: TextStyle(fontWeight: FontWeight.w600)),
+                          Spacer(),
+                          Icon(Icons.chevron_right, color: AppColors.textLight),
+                        ])),
+                    const SizedBox(height: 8),
                     AppCard(onTap: () {}, child: const Row(children: [
                       Icon(Icons.privacy_tip_outlined, color: AppColors.patient),
                       SizedBox(width: 12),

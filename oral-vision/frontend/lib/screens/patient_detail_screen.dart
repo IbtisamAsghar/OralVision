@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../utils/colors.dart';
 import '../utils/health_utils.dart';
@@ -539,23 +539,58 @@ class _PatientDetailScreenState extends State<PatientDetailScreen>
           ),
           const SizedBox(height: 16),
           // Add prescription button
-          SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: ElevatedButton.icon(
-              onPressed: _showAddPrescriptionSheet,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.dentist,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14)),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: _showAddPrescriptionSheet,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.dentist,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14)),
+                    ),
+                    icon: const Icon(Icons.add, color: Colors.white, size: 18),
+                    label: const Text('Prescribe',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold)),
+                  ),
+                ),
               ),
-              icon: const Icon(Icons.add, color: Colors.white),
-              label: const Text('Add Note / Prescription',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold)),
-            ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SizedBox(
+                  height: 50,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pushNamed(
+                        context,
+                        '/tele-chat',
+                        arguments: {
+                          'receiverId': widget.patientId,
+                          'receiverName': _patient['full_name'] ?? 'Patient',
+                          'receiverRole': 'patient',
+                        },
+                      );
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.dentist,
+                      side: const BorderSide(color: AppColors.dentist),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14)),
+                    ),
+                    icon: const Icon(Icons.chat_outlined, size: 18),
+                    label: const Text('Consult Chat',
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           // Recent scans preview

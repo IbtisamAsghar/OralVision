@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -151,7 +151,7 @@ class _ScanScreenState extends State<ScanScreen> {
           'scan_type': _scanType,
           'affected_area': result['affected_area'],
           'image_url': imageUrl,
-          'ai_notes': result['recommendation'],
+          'ai_notes': result['ai_report'] ?? result['gemini_report'] ?? result['recommendation'],
         });
       }
       setState(() {
@@ -390,6 +390,65 @@ class _ScanScreenState extends State<ScanScreen> {
                     ]),
                     const Divider(height: 24),
 
+                    // PDF / Print buttons
+                    Row(children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 48,
+                          child: ElevatedButton.icon(
+                            onPressed: () async {
+                              final name = await _patientName();
+                              if (!mounted) return;
+                              await PdfService.generateScanReport(
+                                context: context,
+                                result: _result!,
+                                scanType: _scanType,
+                                patientName: name,
+                                imageFile: _image,
+                              );
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.accent,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            icon: const Icon(Icons.download, color: Colors.white),
+                            label: const Text('Download PDF', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: SizedBox(
+                          height: 48,
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final name = await _patientName();
+                              if (!mounted) return;
+                              await PdfService.printScanReport(
+                                result: _result!,
+                                scanType: _scanType,
+                                patientName: name,
+                                imageFile: _image,
+                              );
+                            },
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.patient,
+                              side: const BorderSide(color: AppColors.patient),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            icon: const Icon(Icons.print),
+                            label: const Text('Print'),
+                          ),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'AI Written Results',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppColors.primary),
+                    ),
+                    const SizedBox(height: 12),
+
                     // Condition
                     Row(children: [
                       const Icon(Icons.medical_information, color: AppColors.patient, size: 20),
@@ -498,83 +557,80 @@ class _ScanScreenState extends State<ScanScreen> {
                         ]),
                       ),
 
-                    // Recommendation
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: AppColors.lightBlue,
-                        borderRadius: BorderRadius.circular(12),
+                    // Gemini Clinical Report
+                    if (((_result!['ai_report'] ?? _result!['gemini_report'])?.toString().trim().isNotEmpty) ?? false) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF3E5F5), // Light purple
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.purple.shade200, width: 1),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(Icons.auto_awesome, color: Colors.purple, size: 18),
+                                SizedBox(width: 6),
+                                Text(
+                                  'AI Health Report',
+                                  style: TextStyle(fontWeight: FontWeight.bold, color: Colors.purple, fontSize: 14),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              (_result!['ai_report'] ?? _result!['gemini_report']).toString(),
+                              style: const TextStyle(fontSize: 13, height: 1.4, color: AppColors.textDark),
+                            ),
+                          ],
+                        ),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Recommendation', style: TextStyle(fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 6),
-                          Text(
-                            (_result!['recommendation'] ?? 'Consult a qualified dentist for evaluation.').toString(),
-                            style: const TextStyle(fontSize: 13, height: 1.4, color: AppColors.textDark),
-                          ),
-                        ],
+                    ] else ...[
+                      // Recommendation
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.lightBlue,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Recommendation', style: TextStyle(fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 6),
+                            Text(
+                              (_result!['recommendation'] ?? 'Consult a qualified dentist for evaluation.').toString(),
+                              style: const TextStyle(fontSize: 13, height: 1.4, color: AppColors.textDark),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          Navigator.pushNamed(context, '/tele-chat');
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.patient,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: const Icon(Icons.chat, color: Colors.white),
+                        label: const Text('Consult Dentist & Share Report', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                       ),
                     ),
                     const SizedBox(height: 16),
                     const Text('⚠️ Please consult a dentist for proper diagnosis.',
                         style: TextStyle(color: AppColors.textLight, fontSize: 13)),
-                    const SizedBox(height: 16),
 
-                    // PDF / Print buttons
-                    Row(children: [
-                      Expanded(
-                        child: SizedBox(
-                          height: 48,
-                          child: ElevatedButton.icon(
-                            onPressed: () async {
-                              final name = await _patientName();
-                              if (!mounted) return;
-                              await PdfService.generateScanReport(
-                                context: context,
-                                result: _result!,
-                                scanType: _scanType,
-                                patientName: name,
-                                imageFile: _image,
-                              );
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.accent,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
-                            icon: const Icon(Icons.download, color: Colors.white),
-                            label: const Text('Download PDF', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: SizedBox(
-                          height: 48,
-                          child: OutlinedButton.icon(
-                            onPressed: () async {
-                              final name = await _patientName();
-                              if (!mounted) return;
-                              await PdfService.printScanReport(
-                                result: _result!,
-                                scanType: _scanType,
-                                patientName: name,
-                                imageFile: _image,
-                              );
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppColors.patient,
-                              side: const BorderSide(color: AppColors.patient),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
-                            icon: const Icon(Icons.print),
-                            label: const Text('Print'),
-                          ),
-                        ),
-                      ),
-                    ]),
                   ],
                 ),
               ),

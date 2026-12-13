@@ -1,6 +1,7 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../utils/colors.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class DentistAppointmentsScreen extends StatefulWidget {
   const DentistAppointmentsScreen({super.key});
@@ -64,7 +65,30 @@ class _DentistAppointmentsScreenState
           .from('appointments')
           .update({'status': status})
           .eq('id', appointmentId);
+
+      final aptRow = await _supabase
+          .from('appointments')
+          .select('patient_id, appointment_date, appointment_time, dentist_id')
+          .eq('id', appointmentId)
+          .single();
+      final patientId = aptRow['patient_id'];
+      final date = aptRow['appointment_date'];
+      final time = aptRow['appointment_time'];
+      final dentistId = aptRow['dentist_id'];
+
+      final docProfile = await _supabase.from('profiles').select('full_name').eq('id', dentistId).maybeSingle();
+      final docName = docProfile?['full_name'] ?? 'Doctor';
+
+      await _supabase.from('notifications').insert({
+        'user_id': patientId,
+        'title': 'Appointment Status Updated',
+        'body': 'Your appointment with Dr. $docName on $date at $time has been $status.',
+        'type': 'appointment',
+        'is_read': false,
+      });
+
       _loadAppointments();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Appointment $status'),
@@ -77,6 +101,27 @@ class _DentistAppointmentsScreenState
       );
     }
   }
+
+  void _joinVideoCall(Map<String, dynamic> apt) async {
+    final patientId = apt['patient_id'] as String?;
+    final dentistId = apt['dentist_id'] as String?;
+    if (patientId == null || dentistId == null) return;
+
+    final ids = [patientId, dentistId]..sort();
+    final roomHash = ids.join('_');
+    final roomName = 'OralVision_Consultation_$roomHash';
+
+    final url = Uri.parse('https://meet.jit.si/$roomName');
+    if (await canLaunchUrl(url)) {
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+    } else {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open video consultation link.')),
+      );
+    }
+  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -262,27 +307,69 @@ class _DentistAppointmentsScreenState
                           ],
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: statusColor.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(statusIcon, size: 12, color: statusColor),
-                            const SizedBox(width: 4),
-                            Text(
-                              status.toUpperCase(),
-                              style: TextStyle(
-                                color: statusColor,
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                              ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: (apt['appointment_type'] == 'video' || notes.toString().contains('[Video Consultation]'))
+                                  ? const Color(0xFF0EA5E9).withOpacity(0.12)
+                                  : AppColors.dentist.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(12),
                             ),
-                          ],
-                        ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  (apt['appointment_type'] == 'video' || notes.toString().contains('[Video Consultation]'))
+                                      ? Icons.video_call
+                                      : Icons.local_hospital,
+                                  size: 12,
+                                  color: (apt['appointment_type'] == 'video' || notes.toString().contains('[Video Consultation]'))
+                                      ? const Color(0xFF0EA5E9)
+                                      : AppColors.dentist,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  (apt['appointment_type'] == 'video' || notes.toString().contains('[Video Consultation]'))
+                                      ? 'Video'
+                                      : 'In-Person',
+                                  style: TextStyle(
+                                    color: (apt['appointment_type'] == 'video' || notes.toString().contains('[Video Consultation]'))
+                                        ? const Color(0xFF0EA5E9)
+                                        : AppColors.dentist,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: statusColor.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(statusIcon, size: 12, color: statusColor),
+                                const SizedBox(width: 4),
+                                Text(
+                                  status.toUpperCase(),
+                                  style: TextStyle(
+                                    color: statusColor,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -347,6 +434,28 @@ class _DentistAppointmentsScreenState
                             icon: const Icon(Icons.check, size: 16, color: Colors.white),
                             label: const Text('Confirm',
                                 style: TextStyle(color: Colors.white)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (status == 'confirmed')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.green,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            onPressed: () => _joinVideoCall(apt),
+                            icon: const Icon(Icons.video_call, size: 16, color: Colors.white),
+                            label: const Text('Start Video Consultation',
+                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                           ),
                         ),
                       ],

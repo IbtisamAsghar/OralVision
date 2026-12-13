@@ -3,6 +3,8 @@ from pydantic import BaseModel
 from typing import List
 import re
 
+from services.gemini_services import generate_chat_response
+
 router = APIRouter()
 
 class Message(BaseModel):
@@ -12,6 +14,18 @@ class Message(BaseModel):
 class ChatInput(BaseModel):
     messages: List[Message]
     user_id: str
+
+def get_gemini_chat_response(messages: List[Message]) -> str:
+    system_instruction = (
+        "You are 'OralVision AI', a helpful, professional, and knowledgeable dental AI assistant. "
+        "Your goal is to answer patient or doctor questions about dental health, oral hygiene, "
+        "symptoms (like tooth pain, bleeding gums, sensitivity), treatments (like root canal, fillings), "
+        "and general dental care. "
+        "Always recommend that users consult a real dentist for serious issues or official diagnosis. "
+        "Keep your answers concise, structured, and easy to read. Do not use markdown asterisk symbols for bolding inside your responses."
+    )
+    return generate_chat_response(messages, system_instruction)
+
 
 RULES = [
     (["hello", "hi", "hey", "salam", "assalam"],
@@ -139,6 +153,11 @@ async def chat(data: ChatInput):
             "content": "Hello! I'm OralVision AI assistant. How can I help you with your dental health today?"
         }
 
+    # Try to get response from Gemini first
+    gemini_response = get_gemini_chat_response(data.messages)
+    if gemini_response:
+        return {"role": "assistant", "content": gemini_response}
+
     last_message = data.messages[-1].content
 
     if last_message.lower().startswith("clinical:"):
@@ -148,3 +167,4 @@ async def chat(data: ChatInput):
 
     response_text = get_response(last_message)
     return {"role": "assistant", "content": response_text}
+

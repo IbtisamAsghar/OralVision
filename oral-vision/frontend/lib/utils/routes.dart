@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import '../screens/splash_screen.dart';
 import '../screens/role_selection_screen.dart';
 import '../screens/patient_login_screen.dart';
@@ -6,7 +6,6 @@ import '../screens/patient_signup_screen.dart';
 import '../screens/patient_home_screen.dart';
 import '../screens/dentist_login_screen.dart';
 import '../screens/dentist_signup_screen.dart';
-import '../screens/dentist_dashboard.dart';
 import '../screens/scan_screen.dart';
 import '../screens/result_screen.dart';
 import '../screens/symptom_screen.dart';
@@ -25,6 +24,11 @@ import '../screens/patient_appointments_screen.dart';
 import '../screens/patient_detail_screen.dart';
 import '../screens/patient_shell.dart';
 import '../screens/dentist_shell.dart';
+import '../screens/tele_consultation_chat_screen.dart';
+import '../screens/notifications_screen.dart';
+import '../screens/billing_history_screen.dart';
+import '../screens/feedback_screen.dart';
+
 class AppRoutes {
   static Map<String, WidgetBuilder> get routes => {
         '/': (ctx) => const SplashScreen(),
@@ -54,6 +58,10 @@ class AppRoutes {
         '/find-dentist': (ctx) => const FindDentistScreen(),
         '/dentist-detail': (ctx) => const DentistDetailScreen(),
         '/prescription': (ctx) => const PrescriptionScreen(),
+        '/tele-chat': (ctx) => const TeleConsultationChatScreen(),
+        '/notifications': (ctx) => const NotificationsScreen(),
+        '/billing-history': (ctx) => const BillingHistoryScreen(),
+        '/feedback': (ctx) => const FeedbackScreen(),
         '/patient-detail': (ctx) {
           final patientId =
               ModalRoute.of(ctx)!.settings.arguments as String;

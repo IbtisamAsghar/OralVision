@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../utils/colors.dart';
 import '../utils/appointment_utils.dart';
@@ -17,6 +17,7 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
   DateTime? _selectedDate;
   String? _selectedTime;
   final _notesController = TextEditingController();
+  String _appointmentType = 'in_person'; // 'in_person' or 'video'
   bool _isLoading = true;
   bool _isBooking = false;
   bool _loadingSlots = false;
@@ -34,16 +35,26 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
           .from('dentist_profiles')
           .select('user_id, clinic_name, specialization, city, experience_years');
 
+      final dentistIds = (dentistProfiles as List)
+          .map((dp) => dp['user_id'] as String?)
+          .whereType<String>()
+          .toList();
+
       List profiles = [];
-      try {
-        profiles = await _supabase
-            .from('profiles')
-            .select('id, full_name, phone, role')
-            .eq('role', 'dentist');
-      } catch (_) {
-        profiles = await _supabase
-            .from('profiles')
-            .select('id, full_name, phone');
+      if (dentistIds.isNotEmpty) {
+        try {
+          profiles = await _supabase
+              .from('profiles')
+              .select('id, full_name, phone, role')
+              .inFilter('id', dentistIds);
+        } catch (_) {
+          try {
+            profiles = await _supabase
+                .from('profiles')
+                .select('id, full_name, phone')
+                .inFilter('id', dentistIds);
+          } catch (_) {}
+        }
       }
 
       final profileMap = <String, Map<String, dynamic>>{};
@@ -69,6 +80,7 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
           ? ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?
           : null;
       final preselectedId = args?['dentistId'] as String?;
+      final preselectedType = args?['type'] as String?;
 
       Map<String, dynamic>? preselected;
       if (preselectedId != null) {
@@ -81,6 +93,9 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
       setState(() {
         _dentists = List<Map<String, dynamic>>.from(merged);
         _selectedDentist = preselected ?? (_dentists.length == 1 ? _dentists.first : null);
+        if (preselectedType != null && (preselectedType == 'video' || preselectedType == 'in_person')) {
+          _appointmentType = preselectedType;
+        }
         _isLoading = false;
       });
 
@@ -141,14 +156,52 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
     try {
       final user = _supabase.auth.currentUser;
       if (user == null) return;
-      await _supabase.from('appointments').insert({
+      final insertData = <String, dynamic>{
         'patient_id': user.id,
         'dentist_id': _selectedDentist!['id'],
         'appointment_date': _selectedDate!.toIso8601String().substring(0, 10),
         'appointment_time': _selectedTime,
-        'notes': _notesController.text,
+        'notes': _notesController.text.trim(),
         'status': 'pending',
-      });
+        'appointment_type': _appointmentType,
+      };
+
+      try {
+        await _supabase.from('appointments').insert(insertData);
+      } catch (_) {
+        // Fallback if appointment_type column is not added in DB yet
+        insertData.remove('appointment_type');
+        final tag = _appointmentType == 'video' ? '[Video Consultation] ' : '[In-Person] ';
+        insertData['notes'] = tag + _notesController.text.trim();
+        await _supabase.from('appointments').insert(insertData);
+      }
+
+      final dateStr = _selectedDate!.toIso8601String().substring(0, 10);
+      final dentistName = _selectedDentist!['full_name'] ?? 'Dentist';
+      final patRow = await _supabase.from('profiles').select('full_name').eq('id', user.id).maybeSingle();
+      final patientName = patRow?['full_name'] ?? 'Patient';
+
+      // Optional Notifications (safe wrapper if table not created yet)
+      try {
+        await _supabase.from('notifications').insert({
+          'user_id': user.id,
+          'title': 'Appointment Requested',
+          'body': 'Your appointment with Dr. $dentistName on $dateStr at $_selectedTime has been requested.',
+          'type': 'appointment',
+          'is_read': false,
+        });
+
+        await _supabase.from('notifications').insert({
+          'user_id': _selectedDentist!['id'],
+          'title': 'New Appointment Request',
+          'body': 'You have a new appointment request from patient $patientName on $dateStr at $_selectedTime.',
+          'type': 'appointment',
+          'is_read': false,
+        });
+      } catch (_) {
+        // Ignore if notifications table has not been created yet in DB
+      }
+
       if (!mounted) return;
       _showSuccessDialog();
     } catch (e) {
@@ -266,8 +319,110 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                   ),
                   const SizedBox(height: 24),
 
-                  // Step 1: Select Dentist
-                  _sectionTitle('Step 1: Select a Dentist', Icons.person_search),
+                  // Step 1: Consultation Type
+                  _sectionTitle('Step 1: Choose Consultation Type', Icons.video_camera_front),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setState(() => _appointmentType = 'in_person'),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: _appointmentType == 'in_person'
+                                  ? AppColors.patient.withOpacity(0.1)
+                                  : Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: _appointmentType == 'in_person'
+                                    ? AppColors.patient
+                                    : Colors.grey.shade200,
+                                width: _appointmentType == 'in_person' ? 2 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.local_hospital,
+                                    color: _appointmentType == 'in_person' ? AppColors.patient : Colors.grey),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('In-Person Visit',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                            color: _appointmentType == 'in_person'
+                                                ? AppColors.patient
+                                                : AppColors.textDark,
+                                          )),
+                                      const Text('Clinic Visit',
+                                          style: TextStyle(color: AppColors.textLight, fontSize: 11)),
+                                    ],
+                                  ),
+                                ),
+                                if (_appointmentType == 'in_person')
+                                  const Icon(Icons.check_circle, color: AppColors.patient, size: 18),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setState(() => _appointmentType = 'video'),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: _appointmentType == 'video'
+                                  ? const Color(0xFF0EA5E9).withOpacity(0.1)
+                                  : Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: _appointmentType == 'video'
+                                    ? const Color(0xFF0EA5E9)
+                                    : Colors.grey.shade200,
+                                width: _appointmentType == 'video' ? 2 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.video_call,
+                                    color: _appointmentType == 'video' ? const Color(0xFF0EA5E9) : Colors.grey),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Video Call',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                            color: _appointmentType == 'video'
+                                                ? const Color(0xFF0EA5E9)
+                                                : AppColors.textDark,
+                                          )),
+                                      const Text('Tele-Consultation',
+                                          style: TextStyle(color: AppColors.textLight, fontSize: 11)),
+                                    ],
+                                  ),
+                                ),
+                                if (_appointmentType == 'video')
+                                  const Icon(Icons.check_circle, color: Color(0xFF0EA5E9), size: 18),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+
+                  // Step 2: Select Dentist
+                  _sectionTitle('Step 2: Select a Dentist', Icons.person_search),
                   const SizedBox(height: 12),
                   _dentists.isEmpty
                       ? _emptyState('No dentists available')
@@ -532,8 +687,10 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
                                   fontWeight: FontWeight.bold,
                                   color: AppColors.patientDark)),
                           const SizedBox(height: 10),
+                          _SummaryRow(_appointmentType == 'video' ? Icons.video_call : Icons.local_hospital,
+                              _appointmentType == 'video' ? 'Video Consultation (Online)' : 'In-Person Clinic Visit'),
                           _SummaryRow(Icons.person, 'Dr. ${_selectedDentist!['full_name']}'),
-                          _SummaryRow(Icons.local_hospital, _selectedDentist!['clinic_name']),
+                          _SummaryRow(Icons.medical_services, _selectedDentist!['clinic_name']),
                           _SummaryRow(Icons.calendar_today,
                               '${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}'),
                           _SummaryRow(Icons.access_time, _selectedTime!),

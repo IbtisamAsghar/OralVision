@@ -1,11 +1,10 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
-import 'package:printing/printing.dart';
 import '../utils/colors.dart';
 import '../services/api_service.dart';
+import '../services/pdf_service.dart';
+
 
 class SymptomScreen extends StatefulWidget {
   const SymptomScreen({super.key});
@@ -325,11 +324,13 @@ class _SymptomScreenState extends State<SymptomScreen> with SingleTickerProvider
       final user = _supabase.auth.currentUser;
       if (user != null) {
         try {
+          final aiNotes = result['ai_report'] ?? result['gemini_report'];
           await _supabase.from('symptom_history').insert({
             'user_id': user.id,
             'symptoms_input': data,
             'predicted_disease': result['predicted_disease'],
             'confidence_score': result['confidence'],
+            if (aiNotes != null) 'ai_notes': aiNotes.toString(),
           });
         } catch (_) {}
       }
@@ -408,68 +409,35 @@ class _SymptomScreenState extends State<SymptomScreen> with SingleTickerProvider
     };
   }
 
+  Future<String> _patientName() async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) return 'Patient';
+    try {
+      final row = await _supabase
+          .from('profiles')
+          .select('full_name')
+          .eq('id', user.id)
+          .maybeSingle();
+      if (row != null && (row['full_name'] ?? '').toString().isNotEmpty) {
+        return row['full_name'].toString();
+      }
+    } catch (_) {}
+    return user.userMetadata?['full_name']?.toString() ?? 'Patient';
+  }
+
   Future<void> _downloadReport() async {
     if (_result == null) return;
     setState(() => _isGeneratingPdf = true);
     try {
-      final pdf = pw.Document();
-      final disease = _result!['predicted_disease'] ?? 'Unknown';
-      final confidence = ((_result!['confidence'] as num?)?.toDouble() ?? 0) * 100;
-      final risk = _result!['risk_level'] ?? 'Low';
-      final recommendation = _result!['recommendation'] ?? '';
       final reported = _answers.entries.where((e) => e.value).map((e) => _labels[e.key]!).toList();
-      final now = DateTime.now();
-      final dateStr = '${now.day}/${now.month}/${now.year}';
-
-      pdf.addPage(pw.Page(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(32),
-        build: (ctx) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-          pw.Container(
-            padding: const pw.EdgeInsets.only(bottom: 12),
-            decoration: const pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(color: PdfColor.fromInt(0xFF0F6E56), width: 2))),
-            child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-              pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-                pw.Text('OralVision', style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold, color: PdfColor.fromInt(0xFF0F6E56))),
-                pw.Text('Symptom Analysis Report', style: pw.TextStyle(fontSize: 12, color: PdfColor.fromInt(0xFF546E7A))),
-              ]),
-              pw.Text('Date: $dateStr', style: pw.TextStyle(fontSize: 10, color: PdfColor.fromInt(0xFF546E7A))),
-            ]),
-          ),
-          pw.SizedBox(height: 20),
-          pw.Text('Symptoms Reported (${reported.length})', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: PdfColor.fromInt(0xFF0F6E56))),
-          pw.SizedBox(height: 8),
-          ...reported.map((s) => pw.Padding(
-            padding: const pw.EdgeInsets.only(bottom: 3),
-            child: pw.Row(children: [
-              pw.Text('• ', style: pw.TextStyle(color: PdfColor.fromInt(0xFF0F6E56))),
-              pw.Text(s),
-            ]),
-          )),
-          pw.SizedBox(height: 20),
-          pw.Container(
-            padding: const pw.EdgeInsets.all(16),
-            decoration: pw.BoxDecoration(color: PdfColor.fromInt(0xFFF4FBF8), borderRadius: pw.BorderRadius.circular(8)),
-            child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-              pw.Text('AI Diagnosis', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: PdfColor.fromInt(0xFF0F6E56))),
-              pw.SizedBox(height: 8),
-              pw.Text('Predicted Condition: $disease', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
-              pw.Text('Confidence: ${confidence.toStringAsFixed(1)}%'),
-              pw.Text('Risk Level: $risk'),
-            ]),
-          ),
-          pw.SizedBox(height: 16),
-          pw.Text('Recommendation', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: PdfColor.fromInt(0xFF0F6E56))),
-          pw.SizedBox(height: 8),
-          pw.Text(recommendation, style: pw.TextStyle(fontSize: 12, lineSpacing: 4)),
-          pw.SizedBox(height: 24),
-          pw.Divider(),
-          pw.SizedBox(height: 8),
-          pw.Text('OralVision AI — For informational purposes only. Consult a qualified dentist for proper diagnosis.',
-              style: pw.TextStyle(fontSize: 9, color: PdfColor.fromInt(0xFF546E7A))),
-        ]),
-      ));
-      await Printing.layoutPdf(onLayout: (f) async => pdf.save(), name: 'OralVision_Symptom_$dateStr.pdf');
+      final name = await _patientName();
+      if (!mounted) return;
+      await PdfService.generateSymptomReport(
+        context: context,
+        result: _result!,
+        patientName: name,
+        reportedSymptoms: reported,
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -836,6 +804,7 @@ class _SymptomScreenState extends State<SymptomScreen> with SingleTickerProvider
     final confidence = (_result!['confidence'] as num?)?.toDouble() ?? 0.0;
     final risk = _result!['risk_level'] ?? 'Low';
     final recommendation = _result!['recommendation'] ?? '';
+    final aiReport = (_result!['ai_report'] ?? _result!['gemini_report'])?.toString() ?? '';
     final riskColor = _riskColor(risk);
     final isCritical = risk.toLowerCase() == 'critical';
     final isHighRisk = risk.toLowerCase() == 'high' || isCritical;
@@ -894,6 +863,27 @@ class _SymptomScreenState extends State<SymptomScreen> with SingleTickerProvider
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textDark)),
         ]),
         const SizedBox(height: 18),
+        SizedBox(
+          width: double.infinity, height: 46,
+          child: OutlinedButton.icon(
+            onPressed: _isGeneratingPdf ? null : _downloadReport,
+            style: OutlinedButton.styleFrom(
+              side: BorderSide(color: riskColor),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            icon: _isGeneratingPdf
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : Icon(Icons.picture_as_pdf, color: riskColor, size: 18),
+            label: Text(_isGeneratingPdf ? 'Generating...' : 'Download PDF Report',
+                style: TextStyle(color: riskColor, fontWeight: FontWeight.bold)),
+          ),
+        ),
+        const SizedBox(height: 18),
+        const Text(
+          'AI Written Results',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppColors.primary),
+        ),
+        const SizedBox(height: 12),
         const Text('Predicted Condition', style: TextStyle(color: AppColors.textLight, fontSize: 12)),
         const SizedBox(height: 4),
         Text(disease, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: riskColor)),
@@ -911,19 +901,39 @@ class _SymptomScreenState extends State<SymptomScreen> with SingleTickerProvider
               backgroundColor: AppColors.lightBlue, color: riskColor),
         ),
         const SizedBox(height: 16),
-        Container(
-          width: double.infinity, padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: Colors.blue.shade50, borderRadius: BorderRadius.circular(14)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Row(children: [
-              Icon(Icons.tips_and_updates, color: AppColors.accent, size: 18),
-              SizedBox(width: 8),
-              Text('AI Recommendation', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.textDark)),
+        if (aiReport.isNotEmpty) ...[
+          Container(
+            width: double.infinity, padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF3E5F5),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.purple.shade200, width: 1),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Row(children: [
+                Icon(Icons.auto_awesome, color: Colors.purple, size: 18),
+                SizedBox(width: 8),
+                Text('AI Health Report', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.purple)),
+              ]),
+              const SizedBox(height: 8),
+              Text(aiReport, style: const TextStyle(color: AppColors.textDark, fontSize: 13, height: 1.45)),
             ]),
-            const SizedBox(height: 8),
-            Text(recommendation, style: const TextStyle(color: AppColors.textDark, fontSize: 13, height: 1.4)),
-          ]),
-        ),
+          ),
+        ] else ...[
+          Container(
+            width: double.infinity, padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: Colors.blue.shade50, borderRadius: BorderRadius.circular(14)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Row(children: [
+                Icon(Icons.tips_and_updates, color: AppColors.accent, size: 18),
+                SizedBox(width: 8),
+                Text('AI Recommendation', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.textDark)),
+              ]),
+              const SizedBox(height: 8),
+              Text(recommendation, style: const TextStyle(color: AppColors.textDark, fontSize: 13, height: 1.4)),
+            ]),
+          ),
+        ],
         const SizedBox(height: 12),
         SizedBox(
           width: double.infinity, height: 46,
@@ -936,22 +946,6 @@ class _SymptomScreenState extends State<SymptomScreen> with SingleTickerProvider
             icon: const Icon(Icons.calendar_month, color: Colors.white, size: 18),
             label: const Text('Book Dentist Appointment',
                 style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          width: double.infinity, height: 46,
-          child: OutlinedButton.icon(
-            onPressed: _isGeneratingPdf ? null : _downloadReport,
-            style: OutlinedButton.styleFrom(
-              side: BorderSide(color: riskColor),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            icon: _isGeneratingPdf
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : Icon(Icons.picture_as_pdf, color: riskColor, size: 18),
-            label: Text(_isGeneratingPdf ? 'Generating...' : 'Download PDF Report',
-                style: TextStyle(color: riskColor, fontWeight: FontWeight.bold)),
           ),
         ),
         const SizedBox(height: 12),
@@ -973,6 +967,7 @@ class _SymptomScreenState extends State<SymptomScreen> with SingleTickerProvider
         ),
       ]),
     );
+
   }
 }
 

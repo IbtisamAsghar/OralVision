@@ -6,6 +6,52 @@ from pydantic import BaseModel, Field
 
 router = APIRouter()
 
+def generate_gemini_symptom_report(disease: str, confidence: float, risk_level: str, reported_symptoms: list) -> str:
+    import requests
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        return "Gemini API key is not set. Please set the GEMINI_API_KEY environment variable to generate a detailed medical report."
+    
+    symptoms_str = ", ".join([s.replace("_", " ").title() for s in reported_symptoms]) if reported_symptoms else "None"
+    
+    prompt = f"""
+You are an expert dental AI consultant explaining results to a patient. Generate a structured, highly reassuring, and easy-to-understand clinical report for a patient based on their checked symptoms:
+- Reported Symptoms: {symptoms_str}
+- Suspected Condition: {disease}
+- AI Confidence Score: {confidence}%
+- Assessed Risk Level: {risk_level}
+
+Please structure the report with the following exact headings:
+1. Clinical Analysis: Explain the suspected condition and how it relates to the symptoms checked in simple, non-technical, patient-friendly everyday English. Avoid complex medical jargon.
+2. Symptoms & Presentation: Describe the typical symptoms and signs of this condition in plain language, helping the patient understand what to look out for.
+3. Treatment Plan Recommendations: Outline typical professional dental treatment options (e.g. professional cleaning, fillings, root canal, or monitoring) in easy-to-understand terms.
+4. Preventive & At-Home Care: Give practical, simple oral hygiene, dietary, and lifestyle recommendations that the patient can do at home to prevent it from getting worse.
+5. Next Steps & Urgency: In plain English, tell the patient clearly and gently when they should book an appointment with a dentist.
+
+Keep the tone warm, reassuring, and extremely easy for a non-medical person to understand. Avoid dense clinical terminology, and do not use markdown styling like asterisks or hashtags. Return only clean, plain text.
+"""
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
+        headers = {
+            "Content-Type": "application/json"
+        }
+        data = {
+            "contents": [{
+                "parts": [{
+                    "text": prompt
+                }]
+            }]
+        }
+        response = requests.post(url, json=data, headers=headers, timeout=15)
+        if response.status_code == 200:
+            res_json = response.json()
+            text = res_json['candidates'][0]['content']['parts'][0]['text']
+            return text
+        else:
+            return f"Gemini API returned error code {response.status_code}: {response.text}"
+    except Exception as e:
+        return f"Failed to contact Gemini API: {str(e)}"
+
 MODEL_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "models", "symptom")
 
 symptom_model = None
@@ -104,6 +150,8 @@ def _rule_based_analysis(payload: dict) -> dict:
         disease, confidence = "Gingivitis", 0.70
 
     risk = _risk_level(confidence, count, disease)
+    reported = [k for k, v in payload.items() if v == 1]
+    gemini_rep = generate_gemini_symptom_report(disease, float(confidence * 100), risk, reported)
     return {
         "predicted_disease": disease,
         "confidence": round(confidence, 4),
@@ -114,6 +162,8 @@ def _rule_based_analysis(payload: dict) -> dict:
         ),
         "symptoms_reported": count,
         "source": "rule_based",
+        "gemini_report": gemini_rep,
+        "ai_report": gemini_rep
     }
 
 
@@ -138,6 +188,8 @@ async def check_symptom(data: SymptomInput):
         disease,
         "Please consult a certified dentist for a proper clinical examination.",
     )
+    reported = [k for k, v in payload.items() if v == 1]
+    gemini_rep = generate_gemini_symptom_report(disease, float(confidence * 100), risk, reported)
 
     return {
         "predicted_disease": disease,
@@ -146,4 +198,6 @@ async def check_symptom(data: SymptomInput):
         "recommendation": recommendation,
         "symptoms_reported": symptom_count,
         "source": "ml",
+        "gemini_report": gemini_rep,
+        "ai_report": gemini_rep
     }

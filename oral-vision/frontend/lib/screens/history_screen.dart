@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../utils/colors.dart';
@@ -22,6 +22,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   List<Map<String, dynamic>> _scans = [];
   List<Map<String, dynamic>> _symptoms = [];
   List<Map<String, dynamic>> _prescriptions = [];
+  List<Map<String, dynamic>> _billing = [];
   String _filter = 'All';
 
   @override
@@ -38,6 +39,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     var scans = <Map<String, dynamic>>[];
     var symptoms = <Map<String, dynamic>>[];
     var prescriptions = <Map<String, dynamic>>[];
+    var billing = <Map<String, dynamic>>[];
 
     try {
       final rows = await _supabase.from('scan_history').select().eq('user_id', user.id).order('scanned_at', ascending: false).limit(50);
@@ -51,12 +53,36 @@ class _HistoryScreenState extends State<HistoryScreen> {
       final rows = await _supabase.from('prescriptions').select().eq('patient_id', user.id).order('created_at', ascending: false);
       prescriptions = List<Map<String, dynamic>>.from(rows);
     } catch (_) {}
+    try {
+      final rows = await _supabase.from('billing_history').select('*, appointments(*)').eq('patient_id', user.id).order('created_at', ascending: false);
+      final list = List<Map<String, dynamic>>.from(rows);
+      for (final bill in list) {
+        final apt = bill['appointments'];
+        if (apt != null && apt['dentist_id'] != null) {
+          try {
+            final docId = apt['dentist_id'] as String;
+            final docProfile = await _supabase.from('profiles').select('full_name').eq('id', docId).maybeSingle();
+            final docClinic = await _supabase.from('dentist_profiles').select('clinic_name').eq('user_id', docId).maybeSingle();
+            bill['_dentist_name'] = docProfile?['full_name'] ?? 'Dentist';
+            bill['_clinic_name'] = docClinic?['clinic_name'] ?? 'Dental Clinic';
+          } catch (_) {
+            bill['_dentist_name'] = 'Dentist';
+            bill['_clinic_name'] = 'Dental Clinic';
+          }
+        } else {
+          bill['_dentist_name'] = 'Dentist';
+          bill['_clinic_name'] = 'Dental Clinic';
+        }
+      }
+      billing = list;
+    } catch (_) {}
 
     if (!mounted) return;
     setState(() {
       _scans = scans;
       _symptoms = symptoms;
       _prescriptions = prescriptions;
+      _billing = billing;
       _isLoading = false;
     });
   }
@@ -122,7 +148,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       'disease': disease,
                       'confidence': ((scan['confidence_score'] as num?)?.toDouble() ?? 0) * 100,
                       'affected_area': scan['affected_area'] ?? 0,
-                      'recommendation': scan['ai_notes'] ?? HealthUtils.scanAiNotes(scan),
+                      'recommendation': HealthUtils.scanAiNotes(scan),
+                      'gemini_report': scan['ai_notes'],
                       'risk_level': risk,
                     },
                     scanType: scan['scan_type']?.toString() ?? 'oral',
@@ -280,9 +307,79 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
+  Widget _buildBillingCard(Map<String, dynamic> bill) {
+    final amount = bill['amount'] ?? 0;
+    final date = bill['created_at']?.toString().substring(0, 10) ?? '';
+    final status = bill['status'] ?? 'pending';
+    final isPaid = status == 'paid';
+    final dentist = bill['_dentist_name'] ?? 'Dentist';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: AppCard(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Icon(Icons.receipt_long, color: isPaid ? Colors.green : Colors.orange),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('PKR $amount', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  Text('Dr. $dentist · $date', style: const TextStyle(fontSize: 11, color: AppColors.textLight)),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: (isPaid ? Colors.green : Colors.orange).withOpacity(0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                status.toUpperCase(),
+                style: TextStyle(
+                  color: isPaid ? Colors.green : Colors.orange,
+                  fontSize: 9,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              icon: const Icon(Icons.download, size: 18, color: AppColors.patient),
+              onPressed: () async {
+                final user = _supabase.auth.currentUser;
+                var patientName = 'Patient';
+                if (user != null) {
+                  try {
+                    final profile = await _supabase.from('profiles').select('full_name').eq('id', user.id).maybeSingle();
+                    patientName = profile?['full_name'] ?? 'Patient';
+                  } catch (_) {}
+                }
+                final apt = bill['appointments'] ?? {};
+                final dentistName = bill['_dentist_name'] ?? 'Dentist';
+                final clinicName = bill['_clinic_name'] ?? 'Dental Clinic';
+                final aptDate = apt['appointment_date']?.toString() ?? 'N/A';
+                await PdfService.generateReceiptReport(
+                  billing: bill,
+                  patientName: patientName,
+                  dentistName: dentistName,
+                  clinicName: clinicName,
+                  appointmentDate: aptDate,
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final filters = ['All', 'Scans', 'Symptoms', 'Prescriptions'];
+    final filters = ['All', 'Scans', 'Symptoms', 'Prescriptions', 'Billing'];
     List<Widget> items = [];
 
     if (_filter == 'All' || _filter == 'Scans') {
@@ -301,6 +398,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
       if (_prescriptions.isNotEmpty) {
         items.add(SectionHeader(title: 'Dentist Prescriptions', icon: Icons.medical_services, color: AppColors.patient));
         items.addAll(_prescriptions.map((rx) => _buildPrescriptionCard(rx)));
+      }
+    }
+    if (_filter == 'All' || _filter == 'Billing') {
+      if (_billing.isNotEmpty) {
+        items.add(SectionHeader(title: 'Payments & Billing', icon: Icons.receipt_long, color: AppColors.patient));
+        items.addAll(_billing.map((bill) => _buildBillingCard(bill)));
       }
     }
 

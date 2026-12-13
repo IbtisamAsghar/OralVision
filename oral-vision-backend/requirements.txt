@@ -15,3 +15,6 @@ numpy
 huggingface_hub
 dill
 scipy
+opencv-python-headless
+google-generativeai
+fpdf2

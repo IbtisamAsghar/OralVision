@@ -1,7 +1,9 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../utils/colors.dart';
-import '../widgets/app_card.dart';
+import '../services/pdf_service.dart';
+import 'package:url_launcher/url_launcher.dart';
+
 
 class PatientAppointmentsScreen extends StatefulWidget {
   const PatientAppointmentsScreen({super.key});
@@ -63,7 +65,7 @@ class _PatientAppointmentsScreenState extends State<PatientAppointmentsScreen>
             .order('appointment_date', ascending: true);
       }
 
-      final dentistIds = (rows as List)
+      final dentistIds = rows
           .map((r) => r['dentist_id'] as String?)
           .whereType<String>()
           .toSet()
@@ -95,12 +97,30 @@ class _PatientAppointmentsScreenState extends State<PatientAppointmentsScreen>
         } catch (_) {}
       }
 
+      // Fetch billing history to find paid appointments
+      final paidAptIds = <String>{};
+      try {
+        final bills = await _supabase
+            .from('billing_history')
+            .select('appointment_id')
+            .eq('patient_id', user.id)
+            .eq('status', 'paid');
+        for (final b in bills as List) {
+          if (b['appointment_id'] != null) {
+            paidAptIds.add(b['appointment_id'] as String);
+          }
+        }
+      } catch (_) {}
+
       final today = DateTime.now();
       final upcoming = <Map<String, dynamic>>[];
       final past = <Map<String, dynamic>>[];
 
       for (final row in rows) {
         final map = Map<String, dynamic>.from(row);
+        final aptId = map['id'] as String;
+        map['_is_paid'] = paidAptIds.contains(aptId);
+
         final dentistId = map['dentist_id'] as String?;
         if (dentistId != null && dentistProfileMap.containsKey(dentistId)) {
           map['_dentist'] = dentistProfileMap[dentistId];
@@ -202,6 +222,27 @@ class _PatientAppointmentsScreenState extends State<PatientAppointmentsScreen>
       );
     }
   }
+
+  void _joinVideoCall(Map<String, dynamic> apt) async {
+    final patientId = apt['patient_id'] as String?;
+    final dentistId = apt['dentist_id'] as String?;
+    if (patientId == null || dentistId == null) return;
+
+    final ids = [patientId, dentistId]..sort();
+    final roomHash = ids.join('_');
+    final roomName = 'OralVision_Consultation_$roomHash';
+
+    final url = Uri.parse('https://meet.jit.si/$roomName');
+    if (await canLaunchUrl(url)) {
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+    } else {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open video consultation link.')),
+      );
+    }
+  }
+
 
   String _dentistName(Map<String, dynamic> apt) {
     final profile = apt['profiles'];
@@ -364,19 +405,66 @@ class _PatientAppointmentsScreenState extends State<PatientAppointmentsScreen>
         final status = apt['status']?.toString() ?? 'pending';
         final date = apt['appointment_date']?.toString().substring(0, 10) ?? '';
         final time = apt['appointment_time']?.toString() ?? '';
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: AppCard(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+        final isVideo = (apt['appointment_type'] == 'video' || (apt['notes']?.toString() ?? '').contains('[Video Consultation]'));
+        final dentistName = _dentistName(apt);
+        final clinic = _clinicName(apt);
+        final rawNotes = apt['notes']?.toString() ?? '';
+        final cleanNotes = rawNotes.replaceAll('[Video Consultation]', '').replaceAll('[In-Person]', '').trim();
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.05),
+                blurRadius: 16,
+                offset: const Offset(0, 4),
+              ),
+            ],
+            border: Border.all(
+              color: isVideo ? const Color(0xFF0EA5E9).withValues(alpha: 0.2) : AppColors.patient.withValues(alpha: 0.2),
+              width: 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Top Header with Subtle Background Accent
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: isVideo
+                      ? const Color(0xFF0EA5E9).withValues(alpha: 0.05)
+                      : AppColors.patient.withValues(alpha: 0.04),
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                ),
+                child: Row(
                   children: [
-                    CircleAvatar(
-                      backgroundColor:
-                          AppColors.patient.withValues(alpha: 0.15),
-                      child: const Icon(Icons.person, color: AppColors.patient),
+                    Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isVideo ? const Color(0xFF0EA5E9) : AppColors.patient,
+                          width: 1.5,
+                        ),
+                      ),
+                      child: CircleAvatar(
+                        radius: 20,
+                        backgroundColor: isVideo
+                            ? const Color(0xFF0EA5E9).withValues(alpha: 0.15)
+                            : AppColors.patient.withValues(alpha: 0.15),
+                        child: Text(
+                          dentistName.isNotEmpty ? dentistName[0].toUpperCase() : 'D',
+                          style: TextStyle(
+                            color: isVideo ? const Color(0xFF0EA5E9) : AppColors.patient,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -384,14 +472,15 @@ class _PatientAppointmentsScreenState extends State<PatientAppointmentsScreen>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Dr. ${_dentistName(apt)}',
+                            'Dr. $dentistName',
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 16,
+                              color: AppColors.textDark,
                             ),
                           ),
                           Text(
-                            _clinicName(apt),
+                            clinic,
                             style: const TextStyle(
                               color: AppColors.textLight,
                               fontSize: 12,
@@ -400,62 +489,225 @@ class _PatientAppointmentsScreenState extends State<PatientAppointmentsScreen>
                         ],
                       ),
                     ),
+                    // Status Pill
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
-                        color: _statusColor(status).withValues(alpha: 0.15),
+                        color: _statusColor(status).withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        status[0].toUpperCase() + status.substring(1),
-                        style: TextStyle(
-                          color: _statusColor(status),
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
+                        border: Border.all(
+                          color: _statusColor(status).withValues(alpha: 0.4),
+                          width: 1,
                         ),
                       ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: _statusColor(status),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            status[0].toUpperCase() + status.substring(1),
+                            style: TextStyle(
+                              color: _statusColor(status),
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Row(
+              ),
+
+              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+
+              // Middle Content Body
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.calendar_today,
-                        size: 16, color: AppColors.patient),
-                    const SizedBox(width: 6),
-                    Text('$date · $time',
-                        style: const TextStyle(fontSize: 13)),
+                    // Badges Row (Consultation Mode + Payment Status)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        // Mode Badge
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: isVideo ? const Color(0xFF0EA5E9).withValues(alpha: 0.1) : AppColors.patient.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                isVideo ? Icons.video_call : Icons.local_hospital,
+                                size: 14,
+                                color: isVideo ? const Color(0xFF0EA5E9) : AppColors.patient,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                isVideo ? 'Video Consultation' : 'In-Person Visit',
+                                style: TextStyle(
+                                  color: isVideo ? const Color(0xFF0EA5E9) : AppColors.patient,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (status == 'confirmed')
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: (apt['_is_paid'] == true ? Colors.green : Colors.amber.shade800).withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  apt['_is_paid'] == true ? Icons.check_circle : Icons.error_outline,
+                                  size: 14,
+                                  color: apt['_is_paid'] == true ? Colors.green : Colors.amber.shade800,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  apt['_is_paid'] == true ? 'Fee Paid' : 'Fee Pending',
+                                  style: TextStyle(
+                                    color: apt['_is_paid'] == true ? Colors.green : Colors.amber.shade800,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Date & Time Box
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.calendar_today, size: 16, color: AppColors.patient),
+                          const SizedBox(width: 8),
+                          Text(
+                            date,
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: AppColors.textDark),
+                          ),
+                          const Spacer(),
+                          const Icon(Icons.access_time, size: 16, color: AppColors.patient),
+                          const SizedBox(width: 6),
+                          Text(
+                            time,
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: AppColors.textDark),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    if (cleanNotes.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.shade50.withValues(alpha: 0.5),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.amber.shade200),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.notes, size: 14, color: Colors.amber.shade900),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                cleanNotes,
+                                style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
-                if (apt['notes'] != null &&
-                    apt['notes'].toString().isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    apt['notes'].toString(),
-                    style: const TextStyle(
-                      color: AppColors.textLight,
-                      fontSize: 12,
-                    ),
+              ),
+
+              // Action Buttons Bottom Bar
+              if (upcoming && status != 'cancelled' && status != 'completed') ...[
+                const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Column(
+                    children: [
+                      if (status == 'confirmed') ...[
+                        Row(
+                          children: [
+                            if (isVideo)
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed: () => _joinVideoCall(apt),
+                                  icon: const Icon(Icons.video_call, size: 18, color: Colors.white),
+                                  label: const Text('Join Video Call', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0EA5E9),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                  ),
+                                ),
+                              ),
+                            if (isVideo && apt['_is_paid'] != true) const SizedBox(width: 8),
+                            if (apt['_is_paid'] != true)
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  onPressed: () => _showPaymentCheckoutSheet(apt),
+                                  icon: const Icon(Icons.payment, size: 18, color: Colors.white),
+                                  label: const Text('Pay Fee', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.patient,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () => _confirmCancel(apt['id'].toString()),
+                          icon: const Icon(Icons.cancel_outlined, color: AppColors.error, size: 16),
+                          label: const Text('Cancel Appointment', style: TextStyle(color: AppColors.error, fontSize: 12, fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-                if (upcoming &&
-                    status != 'cancelled' &&
-                    status != 'completed') ...[
-                  const SizedBox(height: 12),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: () => _confirmCancel(apt['id'].toString()),
-                      icon: const Icon(Icons.cancel_outlined,
-                          color: AppColors.error, size: 18),
-                      label: const Text('Cancel',
-                          style: TextStyle(color: AppColors.error)),
-                    ),
-                  ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
         );
       },
@@ -484,6 +736,475 @@ class _PatientAppointmentsScreenState extends State<PatientAppointmentsScreen>
             child: const Text('Cancel', style: TextStyle(color: Colors.white)),
           ),
         ],
+      ),
+    );
+  }
+
+  void _showPaymentCheckoutSheet(Map<String, dynamic> apt) {
+    String paymentCategory = 'card'; // 'card' or 'local'
+    String localProvider = 'EasyPaisa'; // 'EasyPaisa', 'JazzCash', 'Bank'
+
+    final cardNameController = TextEditingController();
+    final cardNumberController = TextEditingController();
+    final expiryController = TextEditingController();
+    final cvvController = TextEditingController();
+
+    final senderNumberController = TextEditingController();
+    final trxIdController = TextEditingController();
+
+    bool processing = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final dentistName = _dentistName(apt);
+          final clinic = _clinicName(apt);
+
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              20,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Header
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Payment Checkout',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.textDark,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+                Text(
+                  'Consultation with Dr. $dentistName ($clinic)',
+                  style: const TextStyle(color: AppColors.textLight, fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+
+                // Amount Pill
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.patient.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.patient.withValues(alpha: 0.2)),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Total Payable Amount:',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.patientDark,
+                          fontSize: 13,
+                        ),
+                      ),
+                      Text(
+                        'PKR 1500.00',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 18,
+                          color: AppColors.patientDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Payment Category Selection Tabs
+                const Text(
+                  'Choose Payment Category',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setSheetState(() => paymentCategory = 'card'),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: paymentCategory == 'card' ? AppColors.patient : Colors.grey.shade300,
+                              width: paymentCategory == 'card' ? 2 : 1,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            color: paymentCategory == 'card' ? AppColors.patient.withValues(alpha: 0.08) : Colors.white,
+                          ),
+                          child: Column(
+                            children: [
+                              Icon(
+                                Icons.credit_card,
+                                color: paymentCategory == 'card' ? AppColors.patient : Colors.grey,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Visa / Mastercard',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: paymentCategory == 'card' ? AppColors.patient : AppColors.textDark,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setSheetState(() => paymentCategory = 'local'),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: paymentCategory == 'local' ? AppColors.patient : Colors.grey.shade300,
+                              width: paymentCategory == 'local' ? 2 : 1,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            color: paymentCategory == 'local' ? AppColors.patient.withValues(alpha: 0.08) : Colors.white,
+                          ),
+                          child: Column(
+                            children: [
+                              Icon(
+                                Icons.account_balance_wallet,
+                                color: paymentCategory == 'local' ? AppColors.patient : Colors.grey,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'EasyPaisa / JazzCash',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: paymentCategory == 'local' ? AppColors.patient : AppColors.textDark,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                // Category 1: Visa / Mastercard Form
+                if (paymentCategory == 'card') ...[
+                  const Text('Card Information', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: cardNameController,
+                    decoration: InputDecoration(
+                      labelText: 'Cardholder Name',
+                      hintText: 'e.g. John Doe',
+                      prefixIcon: const Icon(Icons.person_outline),
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: cardNumberController,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'Card Number',
+                      hintText: '4111 2222 3333 4444',
+                      prefixIcon: const Icon(Icons.credit_card),
+                      suffixIcon: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.payment, color: Colors.blue),
+                          SizedBox(width: 6),
+                        ],
+                      ),
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: expiryController,
+                          keyboardType: TextInputType.datetime,
+                          decoration: InputDecoration(
+                            labelText: 'Expiry Date',
+                            hintText: 'MM/YY',
+                            prefixIcon: const Icon(Icons.calendar_today, size: 18),
+                            filled: true,
+                            fillColor: const Color(0xFFF8FAFC),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: cvvController,
+                          keyboardType: TextInputType.number,
+                          obscureText: true,
+                          decoration: InputDecoration(
+                            labelText: 'CVV Code',
+                            hintText: '123',
+                            prefixIcon: const Icon(Icons.lock_outline, size: 18),
+                            filled: true,
+                            fillColor: const Color(0xFFF8FAFC),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+
+                // Category 2: EasyPaisa / JazzCash / Bank Transfer Form
+                if (paymentCategory == 'local') ...[
+                  const Text('Select Mobile Wallet / Bank', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilterChip(
+                          selected: localProvider == 'EasyPaisa',
+                          label: const Text('EasyPaisa'),
+                          avatar: const Icon(Icons.phone_android, size: 16, color: Colors.green),
+                          selectedColor: Colors.green.withValues(alpha: 0.2),
+                          onSelected: (_) => setSheetState(() => localProvider = 'EasyPaisa'),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: FilterChip(
+                          selected: localProvider == 'JazzCash',
+                          label: const Text('JazzCash'),
+                          avatar: const Icon(Icons.mobile_friendly, size: 16, color: Colors.red),
+                          selectedColor: Colors.red.withValues(alpha: 0.2),
+                          onSelected: (_) => setSheetState(() => localProvider = 'JazzCash'),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: FilterChip(
+                          selected: localProvider == 'Bank',
+                          label: const Text('Bank Transfer'),
+                          avatar: const Icon(Icons.account_balance, size: 16, color: Colors.blue),
+                          selectedColor: Colors.blue.withValues(alpha: 0.2),
+                          onSelected: (_) => setSheetState(() => localProvider = 'Bank'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  // Deposit Instructions Box
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.blue.shade50.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.blue.shade200),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Send PKR 1500.00 to $localProvider:',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppColors.textDark),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          localProvider == 'Bank'
+                              ? 'Bank Name: Meezan Bank Ltd\nAccount Title: OralVision Healthcare\nIBAN: PK36MEZN0001020304050607'
+                              : 'Account Title: OralVision Dental Clinic\n$localProvider Number: 0300-1234567',
+                          style: TextStyle(fontSize: 11, color: Colors.blue.shade900),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: senderNumberController,
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      labelText: 'Sender Account / Mobile Number',
+                      hintText: 'e.g. 0300 9876543',
+                      prefixIcon: const Icon(Icons.phone),
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: trxIdController,
+                    decoration: InputDecoration(
+                      labelText: 'Transaction ID / Reference Number',
+                      hintText: 'e.g. TXN987654321',
+                      prefixIcon: const Icon(Icons.receipt_long),
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    ),
+                  ),
+                ],
+
+                const SizedBox(height: 20),
+
+                // Pay Button
+                SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.patient,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      elevation: 2,
+                    ),
+                    onPressed: processing
+                        ? null
+                        : () async {
+                            String finalMethod = 'Card';
+                            String finalTxnId = '';
+
+                            if (paymentCategory == 'card') {
+                              if (cardNumberController.text.trim().isEmpty ||
+                                  expiryController.text.trim().isEmpty ||
+                                  cvvController.text.trim().isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Please enter all card details (Card Number, Expiry, CVV).'),
+                                    backgroundColor: AppColors.error,
+                                  ),
+                                );
+                                return;
+                              }
+                              final numStr = cardNumberController.text.trim();
+                              finalMethod = numStr.startsWith('5') ? 'Mastercard' : 'Visa Card';
+                              finalTxnId = 'TXN-CARD-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
+                            } else {
+                              if (senderNumberController.text.trim().isEmpty ||
+                                  trxIdController.text.trim().isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Please enter your Sender Mobile Number and Transaction ID.'),
+                                    backgroundColor: AppColors.error,
+                                  ),
+                                );
+                                return;
+                              }
+                              finalMethod = localProvider;
+                              finalTxnId = trxIdController.text.trim().toUpperCase();
+                            }
+
+                            setSheetState(() => processing = true);
+
+                            // Brief processing delay for smooth UI feedback
+                            await Future.delayed(const Duration(milliseconds: 1200));
+
+                            try {
+                              final user = _supabase.auth.currentUser;
+                              if (user == null) return;
+
+                              // Insert payment in billing_history
+                              final billingRes = await _supabase
+                                  .from('billing_history')
+                                  .insert({
+                                    'patient_id': user.id,
+                                    'appointment_id': apt['id'],
+                                    'amount': 1500.00,
+                                    'status': 'paid',
+                                    'payment_method': finalMethod,
+                                    'transaction_id': finalTxnId,
+                                  })
+                                  .select()
+                                  .single();
+
+                              // Send in-app notification safely
+                              try {
+                                await _supabase.from('notifications').insert({
+                                  'user_id': user.id,
+                                  'title': 'Payment Successful',
+                                  'body': 'Paid PKR 1500.00 via $finalMethod for appointment with Dr. $dentistName.',
+                                  'type': 'payment',
+                                  'is_read': false,
+                                });
+                              } catch (_) {}
+
+                              if (!mounted) return;
+                              Navigator.pop(ctx); // Close checkout sheet
+
+                              _loadAppointments(); // Refresh page list
+
+                              // Generate and share PDF receipt
+                              var patientName = 'Patient';
+                              try {
+                                final pRow = await _supabase
+                                    .from('profiles')
+                                    .select('full_name')
+                                    .eq('id', user.id)
+                                    .maybeSingle();
+                                patientName = pRow?['full_name'] ?? 'Patient';
+                              } catch (_) {}
+
+                              await PdfService.generateReceiptReport(
+                                billing: Map<String, dynamic>.from(billingRes),
+                                patientName: patientName,
+                                dentistName: dentistName,
+                                clinicName: clinic,
+                                appointmentDate: apt['appointment_date']?.toString() ?? '',
+                              );
+
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Payment Successful via $finalMethod! PDF Receipt Generated.'),
+                                  backgroundColor: Colors.green,
+                                ),
+                              );
+                            } catch (e) {
+                              setSheetState(() => processing = false);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Payment failed: $e'), backgroundColor: AppColors.error),
+                              );
+                            }
+                          },
+                    child: processing
+                        ? const CircularProgressIndicator(color: Colors.white)
+                        : Text(
+                            'Pay PKR 1500.00 via ${paymentCategory == 'card' ? 'Card' : localProvider}',
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

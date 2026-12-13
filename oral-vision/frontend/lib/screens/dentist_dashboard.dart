@@ -19,6 +19,7 @@ class _DentistDashboardState extends State<DentistDashboard>
   List<Map<String, dynamic>> _patients = [];
   List<Map<String, dynamic>> _appointments = [];
   bool _isLoading = true;
+  int _unreadNotifications = 0;
   late AnimationController _fadeController;
 
   @override
@@ -43,11 +44,19 @@ class _DentistDashboardState extends State<DentistDashboard>
       final patients = await _supabase.from('patient_records').select().eq('dentist_id', user.id).order('visit_date', ascending: false);
       final today = DateTime.now().toIso8601String().substring(0, 10);
       final appointments = await _supabase.from('appointments').select().eq('dentist_id', user.id).gte('appointment_date', today).order('appointment_date').limit(20);
+      
+      int unread = 0;
+      try {
+        final notRes = await _supabase.from('notifications').select('id').eq('user_id', user.id).eq('is_read', false);
+        unread = (notRes as List).length;
+      } catch (_) {}
+
       setState(() {
         _profile = profile != null ? Map<String, dynamic>.from(profile) : {};
         _dentist = Map<String, dynamic>.from(dentist);
         _patients = List<Map<String, dynamic>>.from(patients);
         _appointments = List<Map<String, dynamic>>.from(appointments);
+        _unreadNotifications = unread;
         _isLoading = false;
       });
       _fadeController.forward(from: 0);
@@ -95,6 +104,41 @@ class _DentistDashboardState extends State<DentistDashboard>
         title: const Text('Clinic Dashboard',
             style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         actions: [
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              IconButton(
+                icon: const Icon(Icons.notifications_outlined, color: Colors.white),
+                onPressed: () => Navigator.pushNamed(context, '/notifications').then((_) => _loadData()),
+                tooltip: 'Notifications',
+              ),
+              if (_unreadNotifications > 0)
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: Colors.red,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    constraints: const BoxConstraints(
+                      minWidth: 16,
+                      minHeight: 16,
+                    ),
+                    child: Text(
+                      '$_unreadNotifications',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+            ],
+          ),
           IconButton(
             icon: const Icon(Icons.logout, color: Colors.white),
             onPressed: _logout,
@@ -269,6 +313,10 @@ class _DentistDashboardState extends State<DentistDashboard>
         const SectionHeader(title: 'AI Clinical Assistant', icon: Icons.smart_toy, color: AppColors.dentist),
         _AiBtn('Open Clinical Chatbot', Icons.chat, () {
           Navigator.pushNamed(context, '/dentist-chatbot');
+        }),
+        const SizedBox(height: 10),
+        _AiBtn('Tele-Dentistry Inbox', Icons.chat_bubble, () {
+          Navigator.pushNamed(context, '/tele-chat');
         }),
       ]),
     );

@@ -313,6 +313,17 @@ class _DentistProfileScreenState extends State<DentistProfileScreen> {
   Widget _buildAppSettings() {
     return Column(children: [
       AppCard(
+        onTap: () => Navigator.pushNamed(context, '/feedback'),
+        child: const Row(children: [
+          Icon(Icons.rate_review_outlined, color: AppColors.dentist),
+          SizedBox(width: 12),
+          Text('Submit App Feedback', style: TextStyle(fontWeight: FontWeight.w600)),
+          Spacer(),
+          Icon(Icons.chevron_right, color: AppColors.textLight),
+        ]),
+      ),
+      const SizedBox(height: 8),
+      AppCard(
         onTap: () {},
         child: const Row(children: [
           Icon(Icons.privacy_tip_outlined, color: AppColors.dentist),

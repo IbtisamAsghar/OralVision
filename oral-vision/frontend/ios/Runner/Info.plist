@@ -58,6 +58,12 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>OralVision needs microphone access for voice features.</string>
 
+	<!-- Location Permission -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>OralVision needs access to your location to find nearby dental clinics.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>OralVision needs access to your location to suggest nearby dental specialists and clinics.</string>
+
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

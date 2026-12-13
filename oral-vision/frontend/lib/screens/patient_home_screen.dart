@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -36,6 +36,7 @@ class _PatientHomeScreenState extends State<PatientHomeScreen> {
   List<Map<String, dynamic>> _prescriptions = [];
   List<Map<String, dynamic>> _chatHistory = [];
   String? _error;
+  int _unreadNotifications = 0;
 
   // Tips use 'faIcon' key for FontAwesome icons, 'icon' key for regular Icons
   static const _tips = [
@@ -145,6 +146,12 @@ class _PatientHomeScreenState extends State<PatientHomeScreen> {
       chatHistory = List<Map<String, dynamic>>.from(rows);
     } catch (_) {}
 
+    int unreadNotifications = 0;
+    try {
+      final notifRes = await _supabase.from('notifications').select('id').eq('user_id', user.id).eq('is_read', false);
+      unreadNotifications = (notifRes as List).length;
+    } catch (_) {}
+
     if (!mounted) return;
     setState(() {
       _nameController.text = profile['full_name']?.toString() ?? '';
@@ -155,6 +162,7 @@ class _PatientHomeScreenState extends State<PatientHomeScreen> {
       _symptoms = symptoms;
       _prescriptions = prescriptions;
       _chatHistory = chatHistory;
+      _unreadNotifications = unreadNotifications;
       _isLoading = false;
     });
   }
@@ -451,6 +459,8 @@ class _PatientHomeScreenState extends State<PatientHomeScreen> {
           _actionTile(Icons.psychology, 'Symptom Check', '/symptom-checker', const Color(0xFFEC4899)),
           _actionTile(Icons.search, 'Find Dentist', '/find-dentist', const Color(0xFF0EA5E9)),
           _actionTile(Icons.smart_toy, 'AI Chatbot', '/chatbot', const Color(0xFFF59E0B)),
+          _actionTile(Icons.chat_bubble, 'Dentist Chat', '/tele-chat', const Color(0xFF059669)),
+          _actionTile(Icons.rate_review, 'Give Feedback', '/feedback', const Color(0xFFDC2626)),
         ],
       ),
       const SizedBox(height: 10),
@@ -758,9 +768,39 @@ class _PatientHomeScreenState extends State<PatientHomeScreen> {
         automaticallyImplyLeading: false,
         title: const Text('Home', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.notifications_outlined, color: Colors.white),
-            onPressed: _showRemindersSheet,
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              IconButton(
+                icon: const Icon(Icons.notifications_outlined, color: Colors.white),
+                onPressed: () => Navigator.pushNamed(context, '/notifications').then((_) => _loadData()),
+              ),
+              if (_unreadNotifications > 0)
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: Colors.red,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    constraints: const BoxConstraints(
+                      minWidth: 16,
+                      minHeight: 16,
+                    ),
+                    child: Text(
+                      '$_unreadNotifications',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
       ),
